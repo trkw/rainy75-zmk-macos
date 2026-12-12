@@ -1,29 +1,40 @@
+# Runs the pure Nix checks (flake.nix: fmt, shellcheck, py-compile, devShell).
+# Runs on the self-hosted Nix CI runners (label nix-ci); Nix must already be installed.
 name: lint
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-jobs:
-  shellcheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: ShellCheck
-        uses: ludeeus/action-shellcheck@2.0.0
-        with:
-          scandir: .
-          severity: warning
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
 
-  python:
-    runs-on: ubuntu-latest
+jobs:
+  check:
+    name: nix flake check
+    # Do not run pull requests from forks on self-hosted runners.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nix-ci]
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.12"
-      - name: Compile Python helper
-        run: python -m py_compile scripts/ota_flasher_macos.py
+          persist-credentials: false
+          show-progress: false
+
+      - name: Run Nix checks
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix --version
+          if command -v nix-fast-build >/dev/null 2>&1; then
+            nix-fast-build --no-nom --skip-cached
+          else
+            echo "nix-fast-build is not installed; falling back to nix flake check"
+            nix flake check -L
+          fi
